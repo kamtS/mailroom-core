@@ -134,6 +134,26 @@ describe('studio owner dashboard against the real script, without service access
     expect(ui.id('toast').textContent).toBe('Restart or reconnect Assistant 0 to pick up new tools.');
   });
 
+  it('shows and saves the mail policy for one assistant, and refuses a zero send cap', async () => {
+    const state = viewState(1, 2);
+    for (const client of state.clients) client.config = { sendsPerHour: 60, recipientDomains: [], binaryAttachments: 'deny' };
+    const ui = await dashboardDom(state);
+    await ui.click(assistantCard(ui, 'c0'));
+    const field = (label: string) => ui.id('drawer').querySelectorAll('label').find(n => n.textContent.startsWith(label))!.children.at(-1)!;
+    const saves = () => ui.requests.filter(r => r.path === 'client/config');
+    expect(ui.id('drawer').textContent).toContain('Leave blank to allow all domains.');
+    field('Sends per hour').value = '0';
+    await ui.click(ui.buttons('Save mail policy', ui.id('drawer'))[0]);
+    expect(saves()).toHaveLength(0);
+    field('Sends per hour').value = '5';
+    field('Allowed recipient domains').value = ' example.com, ,partner.example ';
+    field('Unscanned binary attachments').value = 'allow';
+    await ui.click(ui.buttons('Save mail policy', ui.id('drawer'))[0]);
+    expect(saves()).toEqual([{ path: 'client/config', body: { clientId: 'c0', config: { sendsPerHour: 5, recipientDomains: ['example.com', 'partner.example'], binaryAttachments: 'allow' } }, headers: { 'content-type': 'application/json', 'x-mailroom-csrf': 'synthetic-csrf' } }]);
+    expect(field('Allowed recipient domains').value).toBe('example.com, partner.example');
+    expect(state.clients[1]!.config).toEqual({ sendsPerHour: 60, recipientDomains: [], binaryAttachments: 'deny' });
+  });
+
   it('disconnects an assistant after confirmation but never the last one', async () => {
     const one = await dashboardDom(viewState(1, 1));
     await one.click(assistantCard(one, 'c0'));

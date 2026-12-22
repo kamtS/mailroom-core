@@ -55,17 +55,18 @@ export function registerWriteTools(server: McpServer, ctx: ToolContext): void {
         if (!target || new SensitiveFilter(record.config.filter).isWithheld(target)) throw new ProviderError('not_found', 'Target unavailable.');
       }
       entry = { clientId: principal.clientId, mailboxId: record.id, tool, messageIds: targetId ? ['sha256:' + hash(targetId)] : [], blockedCount: 0, outcome: 'intent' };
+      const email = payload as TextEmail;
       const beforeEffect = (): void => {
         if (ctx.signal.aborted) throw new ProviderError('upstream_error', 'Request cancelled before effect.');
         const fresh = authorize(input.mailbox, capability);
         if (fresh.config.credentialVersion !== record!.config.credentialVersion || fresh.oauthClient !== record!.oauthClient) throw new ProviderError('auth_expired', 'Connection changed. Start a new request after owner review.');
         // A filter change during async target fetch/token refresh must take effect here.
         if (target && new SensitiveFilter(fresh.config.filter).isWithheld(target)) throw new ProviderError('not_found', 'Target unavailable.');
-        store.beginWrite(entry!, capability, input.request_id, digest!);
+        store.beginWrite(entry!, capability, input.request_id, digest!, capability === 'send' ? [...email.to, ...email.cc, ...email.bcc] : undefined);
         started = true;
       };
-      if (capability === 'draft') await provider.writes.createDraft(payload as TextEmail, beforeEffect);
-      else if (capability === 'send') await provider.writes.sendEmail(payload as TextEmail, beforeEffect);
+      if (capability === 'draft') await provider.writes.createDraft(email, beforeEffect);
+      else if (capability === 'send') await provider.writes.sendEmail(email, beforeEffect);
       else await provider.writes.organizeMessage(payload as Parameters<typeof provider.writes.organizeMessage>[0], beforeEffect, ctx.signal);
       if (!started) throw new Error('Provider skipped durable intent.');
       store.finishWrite(entry, capability, input.request_id, 'ok');
@@ -79,9 +80,11 @@ export function registerWriteTools(server: McpServer, ctx: ToolContext): void {
       }
       // A pending durable intent is never retried, even if recording the outcome fails.
       const code = started ? 'uncertain' : error instanceof ProviderError ? error.code : 'internal_error';
+      const retryAfter = !started && error instanceof ProviderError ? error.retryAfterSeconds : undefined;
+      const blocked = code === 'recipient_not_allowed' || retryAfter !== undefined;
       if (started && entry) { try { store.finishWrite(entry, capability, input.request_id, 'uncertain'); } catch { /* pending intent is already durable */ } }
-      else { try { store.writeAudit({ clientId: principal.clientId, mailboxId: record?.id ?? null, tool, messageIds: [], blockedCount: 0, outcome: code }); } catch { /* no side effect occurred */ } }
-      return result({ status: code, message: started ? 'Remote completion is unknown. Do not resend; reconcile with the owner.' : error instanceof ProviderError ? error.message : 'Internal error. No write was attempted.' }, true);
+      else { try { store.writeAudit({ clientId: principal.clientId, mailboxId: record?.id ?? null, tool, messageIds: [], blockedCount: blocked ? 1 : 0, outcome: code }); } catch { /* no side effect occurred */ } }
+      return result({ status: code, message: started ? 'Remote completion is unknown. Do not resend; reconcile with the owner.' : error instanceof ProviderError ? error.message : 'Internal error. No write was attempted.', ...(retryAfter === undefined ? {} : { retry_after_seconds: retryAfter }) }, true);
     }
   }
   for (const [name, capability, title] of [['create_draft', 'draft', 'Create text draft'], ['send_email', 'send', 'Send text email']] as const) {

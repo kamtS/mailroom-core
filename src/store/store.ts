@@ -2,9 +2,19 @@ import { chmodSync, closeSync, mkdirSync, openSync } from 'node:fs';
 import { randomBytes } from 'node:crypto';
 import { dirname } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
+import { z } from 'zod';
 import { assertGrantable, type Capability } from '../core/capabilities.js';
 import { DEFAULT_FILTER_CONFIG, type FilterConfig } from '../core/filter.js';
+import { ProviderError } from '../core/types.js';
 import { decrypt, encrypt, makeKeyCanary, verifyKeyCanary } from '../crypto.js';
+
+const SEND_WINDOW_MS = 60 * 60 * 1000;
+export const clientConfigSchema = z.object({
+  sendsPerHour: z.int().min(1),
+  recipientDomains: z.array(z.string().trim().toLowerCase().max(253).regex(/^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?(?:\.[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?)+$/)),
+  binaryAttachments: z.enum(['allow', 'deny']),
+});
+export type ClientConfig = z.infer<typeof clientConfigSchema>;
 
 const MIGRATIONS = [
   `
@@ -58,6 +68,11 @@ const MIGRATIONS = [
   `ALTER TABLE clients ADD COLUMN agent TEXT;
   ALTER TABLE clients ADD COLUMN runtime TEXT;
   ALTER TABLE clients ADD COLUMN device TEXT;`,
+  `ALTER TABLE clients ADD COLUMN config_json TEXT NOT NULL
+    DEFAULT '{"sendsPerHour":60,"recipientDomains":[],"binaryAttachments":"deny"}';
+  UPDATE clients SET config_json = json_set(config_json, '$.binaryAttachments', 'allow');
+  CREATE INDEX audit_send_intents ON audit (client_id, time)
+    WHERE tool = 'send_email' AND outcome = 'intent';`,
 ];
 
 export interface ReportConfig {
@@ -99,6 +114,7 @@ export interface ClientRecord {
   agent: string | null;
   runtime: string | null;
   device: string | null;
+  config: ClientConfig;
 }
 
 export interface ClientIdentity {
@@ -152,15 +168,20 @@ export class Store {
   }
 
   private migrate(): void {
-    this.db.exec('CREATE TABLE IF NOT EXISTS schema_version (version INTEGER NOT NULL)');
-    const row = this.db.prepare('SELECT version FROM schema_version').get() as { version: number } | undefined;
-    let version = row?.version ?? 0;
-    if (!row) this.db.exec('INSERT INTO schema_version (version) VALUES (0)');
-    for (; version < MIGRATIONS.length; version++) {
-      this.db.exec('BEGIN');
-      this.db.exec(MIGRATIONS[version] as string);
-      this.db.prepare('UPDATE schema_version SET version = ?').run(version + 1);
+    this.db.exec('BEGIN IMMEDIATE');
+    try {
+      this.db.exec('CREATE TABLE IF NOT EXISTS schema_version (version INTEGER NOT NULL)');
+      const row = this.db.prepare('SELECT version FROM schema_version').get() as { version: number } | undefined;
+      let version = row?.version ?? 0;
+      if (!row) this.db.exec('INSERT INTO schema_version (version) VALUES (0)');
+      for (; version < MIGRATIONS.length; version++) {
+        this.db.exec(MIGRATIONS[version] as string);
+        this.db.prepare('UPDATE schema_version SET version = ?').run(version + 1);
+      }
       this.db.exec('COMMIT');
+    } catch (error) {
+      this.db.exec('ROLLBACK');
+      throw error;
     }
   }
 
@@ -279,6 +300,7 @@ export class Store {
       agent: (row.agent as string | null) ?? null,
       runtime: (row.runtime as string | null) ?? null,
       device: (row.device as string | null) ?? null,
+      config: clientConfigSchema.parse(JSON.parse(row.config_json as string)),
     };
   }
 
@@ -302,6 +324,10 @@ export class Store {
 
   countActiveClients(): number {
     return (this.db.prepare('SELECT COUNT(*) AS n FROM clients WHERE revoked_at IS NULL').get() as { n: number }).n;
+  }
+
+  updateClientConfig(id: string, config: ClientConfig): void {
+    this.db.prepare('UPDATE clients SET config_json = ? WHERE id = ?').run(JSON.stringify(clientConfigSchema.parse(config)), id);
   }
 
   revokeClient(id: string): boolean {
@@ -371,13 +397,38 @@ export class Store {
     return this.db.prepare('SELECT payload_hash, outcome FROM write_intents WHERE client_id = ? AND mailbox_id = ? AND capability = ? AND request_id = ?').get(clientId, mailboxId, capability, requestId) as { payload_hash: string; outcome: string } | undefined;
   }
 
-  beginWrite(entry: AuditEntry, capability: Capability, requestId: string, hash: string): void {
+  beginWrite(entry: AuditEntry, capability: Capability, requestId: string, hash: string, recipients?: readonly string[]): void {
     this.db.exec('BEGIN IMMEDIATE');
     try {
+      const now = Date.now();
+      if (capability === 'send') {
+        if (!recipients?.length) throw new Error('Send intent requires recipients.');
+        this.checkSendPolicy(entry.clientId, recipients, now);
+      }
       this.db.prepare('INSERT INTO write_intents VALUES (?, ?, ?, ?, ?, ?)').run(entry.clientId, entry.mailboxId, capability, requestId, hash, 'uncertain');
-      this.writeAudit({ ...entry, outcome: 'intent' });
+      this.writeAudit({ ...entry, outcome: 'intent' }, new Date(now));
       this.db.exec('COMMIT');
     } catch (error) { this.db.exec('ROLLBACK'); throw error; }
+  }
+
+  private checkSendPolicy(clientId: string, recipients: readonly string[], now: number): void {
+    const client = this.getClientById(clientId);
+    if (!client || client.revokedAt) throw new ProviderError('not_found', 'Mailbox not found or not granted to this client.');
+    const { recipientDomains, sendsPerHour } = client.config;
+    if (recipientDomains.length && recipients.some(address => !recipientDomains.includes(address.slice(address.lastIndexOf('@') + 1).toLowerCase()))) {
+      throw new ProviderError('recipient_not_allowed', 'Every recipient must belong to a domain allowed for this client.');
+    }
+    // Intent rows are recorded once, immediately before an attempt, across all mailboxes.
+    // The Nth most recent attempt must expire before another send fits under a cap of N.
+    const oldestAtCap = this.db.prepare(`
+      SELECT time FROM audit
+      WHERE tool = 'send_email' AND outcome = 'intent' AND client_id = ? AND time > ?
+      ORDER BY time DESC LIMIT 1 OFFSET ?
+    `).get(clientId, new Date(now - SEND_WINDOW_MS).toISOString(), sendsPerHour - 1) as { time: string } | undefined;
+    if (oldestAtCap) {
+      const retryAfter = Math.ceil((Date.parse(oldestAtCap.time) + SEND_WINDOW_MS - now) / 1000);
+      throw new ProviderError('rate_limited', 'Hourly send limit reached. Retry after the indicated delay.', 429, retryAfter);
+    }
   }
 
   finishWrite(entry: AuditEntry, capability: Capability, requestId: string, outcome: string): void {
@@ -391,10 +442,10 @@ export class Store {
 
   // ---- audit ----
 
-  writeAudit(entry: AuditEntry): void {
+  writeAudit(entry: AuditEntry, time = new Date()): void {
     this.db
       .prepare('INSERT INTO audit (time, client_id, mailbox_id, tool, query, message_ids, blocked_count, outcome) VALUES (?, ?, ?, ?, ?, ?, ?, ?)')
-      .run(new Date().toISOString(), entry.clientId, entry.mailboxId, entry.tool, entry.query ?? null, JSON.stringify(entry.messageIds), entry.blockedCount, entry.outcome);
+      .run(time.toISOString(), entry.clientId, entry.mailboxId, entry.tool, entry.query ?? null, JSON.stringify(entry.messageIds), entry.blockedCount, entry.outcome);
   }
 
   tailAudit(limit: number, afterId = 0): AuditRecord[] {

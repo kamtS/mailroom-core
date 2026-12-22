@@ -3,7 +3,7 @@ import { randomBytes } from 'node:crypto';
 import type { IncomingMessage, ServerResponse } from 'node:http';
 import { createClient } from '../auth/bearer.js';
 import type { OAuthClientConfig } from '../config.js';
-import type { Store } from '../store/store.js';
+import { clientConfigSchema, type Store } from '../store/store.js';
 import type { ProviderBackends, ProviderRegistry } from '../providers/registry.js';
 import { connectorFor, UnsupportedCapabilityError, type Connector, type EndpointOverrides } from '../providers/connectors.js';
 import { verifyImapConnection } from '../providers/imap/client.js';
@@ -108,7 +108,7 @@ export function createDashboard(deps: DashboardDeps): (req: IncomingMessage, res
       json(res, 200, {
         csrf: session.csrf, expiresAt: new Date(session.expires).toISOString(), oauthClients: Object.entries(deps.oauthClients).map(([name, client]) => ({ name, provider: client.provider ?? 'gmail' })),
         mailboxes: store.listMailboxes().map((m) => ({ id: m.id, address: m.address, provider: m.provider, capabilities: m.config.capabilities, providerCapabilities: deps.providers.availableCapabilities(m), filterEnabled: m.config.filter.enabled, disabledRuleCount: m.config.filter.disabledRules.length, customRuleCount: m.config.filter.customRules.length, allowedSenderCount: m.config.filter.allowSenders.length, omitTopSenders: m.config.report?.omitTopSenders ?? false, systemLabelsOnly: m.config.report?.systemLabelsOnly ?? false, createdAt: m.createdAt })),
-        clients: clients.map((c) => ({ id: c.id, name: c.name, createdAt: c.createdAt, revokedAt: c.revokedAt, lastUsedAt: c.lastUsedAt, agent: c.agent, runtime: c.runtime, device: c.device })),
+        clients: clients.map((c) => ({ id: c.id, name: c.name, createdAt: c.createdAt, revokedAt: c.revokedAt, lastUsedAt: c.lastUsedAt, agent: c.agent, runtime: c.runtime, device: c.device, config: c.config })),
         grants: store.listGrants().map((g) => ({ clientId: g.clientId, mailboxId: g.mailboxId, capability: g.capability })),
         activity: store.tailAudit(30).reverse().map((a) => ({ time: a.time, clientId: a.clientId, client: a.clientId === 'dashboard-owner' ? 'Dashboard owner' : clients.find((c) => c.id === a.clientId)?.name ?? 'Removed client', action: a.tool, outcome: a.outcome, mailbox: a.mailboxId ? store.getMailbox(a.mailboxId)?.address ?? 'Disconnected inbox' : 'No single inbox' })),
       }); return;
@@ -123,6 +123,14 @@ export function createDashboard(deps: DashboardDeps): (req: IncomingMessage, res
       if (!/^[a-zA-Z0-9][a-zA-Z0-9 ._-]*$/.test(name) || store.listClients().some((c) => c.name === name && !c.revokedAt)) throw new Rejected(400, 'invalid_or_duplicate_name');
       const identity = { agent: optionalText(body, 'agent'), runtime: optionalText(body, 'runtime'), device: optionalText(body, 'device') };
       json(res, 200, mutate('client_create', () => createClient(store, name, identity))); return;
+    }
+    if (path === '/owner/api/client/config') {
+      const client = store.getClientById(text(body, 'clientId'));
+      if (!client || client.revokedAt) throw new Rejected(400, 'client_not_found');
+      const config = clientConfigSchema.safeParse(body.config);
+      if (!config.success) throw new Rejected(400, 'invalid_client_config');
+      mutate('client_config', () => store.updateClientConfig(client.id, config.data));
+      json(res, 200, { ok: true }); return;
     }
     if (path === '/owner/api/client/revoke') {
       const client = store.getClientById(text(body, 'clientId'));
