@@ -1,0 +1,24 @@
+# Builds Mailroom locally, binds port 8787 to loopback and stores SQLite in a named volume.
+# The image was built and started on x86-64 Linux with Docker Compose v2 before this release. See docs/install.md#docker-compose.
+services:
+  mailroom:
+    build: .
+    env_file: "${MAILROOM_ENV_FILE:?Set MAILROOM_ENV_FILE to the path of your Mailroom environment file}"
+    environment:
+      MAILROOM_HOME: /data
+      MAILROOM_HOST: 0.0.0.0
+      MAILROOM_PORT: "8787"
+      MAILROOM_ALLOW_NON_LOOPBACK: "1"
+    ports:
+      - "127.0.0.1:8787:8787"
+    volumes:
+      - mailroom-data:/data
+    mem_limit: 1g
+    read_only: true
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+
+volumes:
+  mailroom-data:

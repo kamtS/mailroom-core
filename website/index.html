@@ -1,0 +1,126 @@
+<!doctype html>
+<html lang="en-AU">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="light dark">
+  <meta name="referrer" content="no-referrer">
+  <title>Mailroom — Self-hosted email for AI assistants over MCP</title>
+  <meta name="description" content="Connect Gmail or IMAP to one self-hosted MCP server. Choose which inboxes each AI assistant can read. Open source under AGPL-3.0-only.">
+  <link rel="canonical" href="https://mailroom.musing.au/">
+  <meta property="og:type" content="website">
+  <meta property="og:url" content="https://mailroom.musing.au/">
+  <meta property="og:title" content="Mailroom — Your inbox. By permission.">
+  <meta property="og:description" content="One self-hosted MCP server for email. Set permissions for each AI assistant and each inbox.">
+  <meta property="og:image" content="https://mailroom.musing.au/social.png">
+  <meta property="og:image:width" content="1200">
+  <meta property="og:image:height" content="630">
+  <meta property="og:image:alt" content="Mailroom. Your inbox. By permission. Self-hosted email access for AI assistants over MCP.">
+  <meta name="twitter:card" content="summary_large_image">
+  <link rel="icon" href="favicon.svg" type="image/svg+xml">
+  <link rel="stylesheet" href="site.css">
+</head>
+<body>
+  <a class="skip" href="#main">Skip to content</a>
+  <header class="mast wrap">
+    <a href="./" class="brand"><img src="favicon.svg" alt="" width="40" height="40">mailroom</a>
+    <nav aria-label="Main">
+      <a href="#access">Permissions</a>
+      <a href="#setup">Setup</a>
+      <a href="https://github.com/kamtS/mailroom-core">GitHub <span aria-hidden="true">↗</span></a>
+    </nav>
+  </header>
+  <main id="main">
+    <section class="hero wrap" aria-labelledby="title">
+      <div>
+        <p class="label">Open source <span aria-hidden="true">/</span> Self-hosted MCP server</p>
+        <h1 id="title">Your inbox.<br>By permission<span>.</span></h1>
+        <p class="intro">Run Mailroom on your machine. Connect Gmail or IMAP once. Give each AI assistant its own token and choose which inboxes it can read.</p>
+        <a class="button" href="#setup">Get started <span aria-hidden="true">↓</span></a>
+      </div>
+      <img class="stamp" src="stamp.svg" width="500" height="430" alt="">
+    </section>
+
+    <section class="airlock" id="access" aria-labelledby="airlock-heading">
+      <div class="wrap">
+        <div class="lead">
+          <h2 id="airlock-heading">The airlock</h2>
+          <p>Assistants start with no access. In the dashboard or CLI, choose an assistant, an inbox and a permission. Each cable shows the access you’ve granted. Mailroom logs every tool call.</p>
+        </div>
+        <figure>
+          <div class="wiring" role="img" aria-label="Example dashboard wiring. Research and Planning each have read access to Work. Neither has access to Personal.">
+            <div class="label">Assistants</div>
+            <div class="label">Permissions</div>
+            <div class="label">Inboxes</div>
+            <div class="terminal">Research</div>
+            <div class="wire">
+              <svg viewBox="0 0 300 80" preserveAspectRatio="none" aria-hidden="true">
+                <path d="M0 40C70 70 95 40 150 40S245 70 300 40"/>
+              </svg>
+              <b>Read</b>
+            </div>
+            <div class="terminal">Work</div>
+            <div class="terminal">Planning</div>
+            <div class="wire branch">
+              <svg viewBox="0 0 300 160" preserveAspectRatio="none" aria-hidden="true">
+                <path d="M0 120C80 148 92 80 150 80S255 105 300 40"/>
+              </svg>
+              <b>Read</b>
+            </div>
+            <div class="terminal">Personal</div>
+          </div>
+          <figcaption>Dashboard wiring example. Both assistants can read Work. Neither can read Personal.</figcaption>
+        </figure>
+      </div>
+    </section>
+
+    <div class="details wrap">
+      <section aria-labelledby="support">
+        <h2 id="support">Gmail and IMAP</h2>
+        <p>Search mail, read threads, run inbox reports and fetch attachments up to 25 MiB. Gmail is tested through OAuth, and IMAP with a Mailcow server. Other IMAP servers, including Gmail’s, are untested.</p>
+        <details>
+          <summary>Preview the dashboard</summary>
+          <p>Run these commands from the cloned repository to try the controls with sample data.</p>
+          <pre><code>pnpm install --frozen-lockfile
+pnpm build
+node dist/cli/preview-dashboard.js</code></pre>
+          <p>Use the local address and sample key printed in your terminal. The preview doesn’t connect to real mailboxes.</p>
+        </details>
+        <details>
+          <summary>Experimental features</summary>
+          <p>These opt-in features have only been tested with simulated providers.</p>
+          <ul>
+            <li><strong>Experimental reads</strong> for Microsoft 365 and Outlook.com, plus Google Calendar and Google Chat (each behind its own grant).</li>
+            <li><strong>Experimental Gmail actions</strong> for Draft, Organise and Send. Upgrade the inbox first, then grant each action separately. Outgoing mail is plain text only.</li>
+          </ul>
+          <p>Experimental sends can reach real recipients. Mailroom never retries automatically. If the result is uncertain, check the mailbox before trying again.</p>
+        </details>
+      </section>
+      <section aria-labelledby="limits">
+        <h2 id="limits">Where mail goes</h2>
+        <p>Read access covers everything that passes the inbox filter. The filter is on by default, but it can miss sensitive mail and doesn’t scan inside binary attachments.</p>
+        <p>Your assistant’s model provider receives the mail it reads. Even with read-only access, the assistant can share mail through other tools.</p>
+        <a href="https://github.com/kamtS/mailroom-core/blob/main/docs/security-model.md">Read the security model <span aria-hidden="true">↗</span></a>
+      </section>
+    </div>
+
+    <section class="setup wrap" id="setup" aria-labelledby="setup-title">
+      <div>
+        <h2 id="setup-title">Start with IMAP</h2>
+        <p>Run one server per owner. You’ll need Node.js 22.13+, pnpm and OpenSSL. Your MCP client must support Streamable HTTP with a custom Authorization header. OAuth-only clients can’t connect directly.</p>
+        <a class="button" href="https://github.com/kamtS/mailroom-core#quickstart">Read the quickstart <span aria-hidden="true">↗</span></a>
+      </div>
+      <ol>
+        <li>Clone and build Mailroom. Save your encryption key outside the repository, then initialise storage.</li>
+        <li>Connect an IMAP inbox with an app password. The password can give full mailbox access. Mailroom enforces the read-only limit.</li>
+        <li>Create an assistant token, grant Read on that inbox and start the server. Connect your assistant and ask it to run <code>list_mailboxes</code>.</li>
+      </ol>
+    </section>
+  </main>
+  <footer class="wrap">
+    <a class="brand" href="./"><img src="favicon.svg" width="28" height="28" alt="">mailroom</a>
+    <a href="https://github.com/kamtS/mailroom-core/blob/main/LICENSE">AGPL-3.0-only</a>
+    <a href="https://github.com/kamtS/mailroom-core/tree/main/docs">Docs <span aria-hidden="true">↗</span></a>
+  </footer>
+</body>
+</html>

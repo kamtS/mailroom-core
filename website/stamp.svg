@@ -1,0 +1,37 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 500 430" fill="none">
+  <defs>
+    <mask id="perforations">
+      <path fill="white" d="M0 0h306v342H0z"/>
+      <path stroke="black" stroke-width="12" stroke-linecap="round" stroke-dasharray="0 18"
+        d="M0 0h306v342H0z"/>
+    </mask>
+    <pattern id="hatching" width="6" height="6" patternUnits="userSpaceOnUse">
+      <path stroke="#fff1d6" stroke-width="1" d="M0 1h6m-6 3h6"/>
+    </pattern>
+    <path id="slot" d="M8 31V8h12l12 15L44 8h12v23H44v-7L32 39 20 24v7zM8 39h12v17H8zm18 8h12v9H26zm18-8h12v17H44z"/>
+    <path id="star" d="M0-8 2-2.6 8-2.6 3 1 5 7 0 3.5-5 7-3 1-8-2.6-2-2.6z"/>
+    <path id="wave" d="M5 0q29-15 58 0t58 0 58 0 58 0"/>
+  </defs>
+  <g transform="translate(150 38) rotate(10 153 171)">
+    <g mask="url(#perforations)">
+      <path fill="#fff9e9" d="M0 0h306v342H0z"/>
+      <path fill="#c33329" d="M16 16h274v310H16z"/>
+      <path stroke="#fff1d6" stroke-width="2" d="M23 23h260v296H23z"/>
+      <path fill="url(#hatching)" d="M29 55h248v231H29z"/>
+      <g fill="#fff1d6">
+        <use href="#star" x="153" y="39"/><use href="#star" x="128" y="39"/><use href="#star" x="178" y="39"/>
+        <use href="#star" x="153" y="302"/><use href="#star" x="128" y="302"/><use href="#star" x="178" y="302"/>
+        <path d="M29 37h80v4H29zm168 0h80v4h-80zM29 300h80v4H29zm168 0h80v4h-80z"/>
+        <g transform="translate(29 47) scale(3.875)">
+          <use href="#slot" stroke="#c33329" stroke-width="4"/>
+          <use href="#slot"/>
+        </g>
+      </g>
+    </g>
+  </g>
+  <style>@media (prefers-color-scheme:dark){#waves{stroke:#f4ebdd}}</style>
+  <g id="waves" transform="translate(2 249) rotate(-10 122 0)" stroke="#13253c" stroke-width="4.5">
+    <use href="#wave"/><use href="#wave" y="15"/><use href="#wave" y="30"/>
+    <use href="#wave" y="45"/><use href="#wave" y="60"/><use href="#wave" y="75"/>
+  </g>
+</svg>

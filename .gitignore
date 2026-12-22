@@ -1,0 +1,19 @@
+node_modules/
+.pnpm-store/
+dist/
+coverage/
+*.log
+.DS_Store
+
+# Secrets and runtime data must never enter this repo.
+.env
+.env.*
+!.env.example
+*.db
+*.db-shm
+*.db-wal
+config.json
+client_secret*.json
+.worktrees/
+
+.local/
