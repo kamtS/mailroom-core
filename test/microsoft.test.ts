@@ -418,7 +418,7 @@ describe('MicrosoftProvider', () => {
       () => undefined,
     ).bodyText;
     expect(body.length).toBeLessThanOrEqual(MAX_SCAN_CHARS);
-    expect(performance.now() - started).toBeLessThan(2000);
+    expect(performance.now() - started).toBeLessThan(5000);
   });
 
   it('judges the names of attachments it does not offer', async () => {

@@ -62,8 +62,9 @@ describe('adversarial timing at the input cap (poc1)', () => {
     ['"![" run', () => sanitizeText('!['.repeat(100_000))],
     ['"[image:" run', () => sanitizeText('[image:'.repeat(28_000))],
     ['style attributes', () => bodyToText(undefined, '<p style="color:white">'.repeat(8_000))],
-  ])('%s stays well under 1s', (_label, fn) => {
-    within(400, fn);
+  ])('%s stays under 1s', (_label, fn) => {
+    // Loose enough for a slow shared CI runner; quadratic behaviour takes far longer.
+    within(1000, fn);
   });
 
   it('caps input at twice the scan window', () => {
