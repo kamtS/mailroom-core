@@ -31,6 +31,8 @@ export class DomNode {
   get classList() { return { toggle: (name: string, force?: boolean) => { const classes = new Set(this.className.split(' ').filter(Boolean)); const add = force ?? !classes.has(name); if (add) classes.add(name); else classes.delete(name); this.className = [...classes].join(' '); return add; } }; }
   querySelectorAll(selector: string): DomNode[] { return this.children.flatMap(n => [...(matches(n, selector) ? [n] : []), ...n.querySelectorAll(selector)]); }
   querySelector(selector: string): DomNode | undefined { return this.querySelectorAll(selector)[0]; }
+  get valueAsNumber(): number { return this.value === '' ? NaN : Number(this.value); }
+  reportValidity(): boolean { const n = this.valueAsNumber; return Number.isInteger(n) && n >= Number(this.attributes.min ?? -Infinity); }
   focus(): void { this.document.activeElement = this; }
   scrollIntoView(): void { this.document.scrolled = this; }
   getBoundingClientRect() { return { width: 700, height: 600, left: 0, right: 700, top: 0 }; }
@@ -67,7 +69,7 @@ export class DomDocument {
 export interface ViewState {
   csrf: string;
   mailboxes: { id: string; address: string; provider: string; capabilities?: string[]; providerCapabilities?: string[]; filterEnabled: boolean; disabledRuleCount: number; customRuleCount: number; allowedSenderCount: number; omitTopSenders: boolean; systemLabelsOnly: boolean }[];
-  clients: { id: string; name: string; revokedAt: string | null; lastUsedAt: string | null; agent?: string | null; runtime?: string | null; device?: string | null }[];
+  clients: { id: string; name: string; revokedAt: string | null; lastUsedAt: string | null; agent?: string | null; runtime?: string | null; device?: string | null; config?: { sendsPerHour: number; recipientDomains: string[]; binaryAttachments: string } }[];
   grants: { clientId: string; mailboxId: string; capability: string }[];
   oauthClients: { name: string; provider: string }[];
   activity: { time: string; clientId?: string; client: string; mailbox: string; action: string; outcome: string }[];
@@ -93,6 +95,7 @@ export async function dashboardDom(state = viewState()) {
       if (path === 'grants/remove-all') state.grants=state.grants.filter(g=>g.mailboxId!==body!.mailboxId||g.clientId!==body!.clientId);
       if (path === 'mailbox/capabilities') {const m=state.mailboxes.find(m=>m.id===body!.mailboxId)!;m.capabilities=body!.capabilities as string[];state.grants=state.grants.filter(g=>g.mailboxId!==m.id||m.capabilities!.includes(g.capability));}
       if (path === 'mailbox/filter') state.mailboxes.find(m => m.id === body!.mailboxId)!.filterEnabled = Boolean(body!.enabled);
+      if (path === 'client/config') state.clients.find(c => c.id === body!.clientId)!.config = body!.config as ViewState['clients'][number]['config'];
       if (path === 'client/revoke') { state.clients.find(c => c.id === body!.clientId)!.revokedAt = '2026-11-05'; }
       if (path === 'mailbox/disconnect') { state.mailboxes = state.mailboxes.filter(m => m.id !== body!.mailboxId); state.grants = state.grants.filter(g => g.mailboxId !== body!.mailboxId); }
       if (path === 'client/create') { const id = state.clients.some(c => c.id === 'new-client') ? 'new-client-' + state.clients.length : 'new-client'; state.clients.push({ id, name: String(body!.name), revokedAt: null, lastUsedAt: null, agent: (body!.agent as string | null | undefined) ?? null, runtime: (body!.runtime as string | null | undefined) ?? null, device: (body!.device as string | null | undefined) ?? null }); result = { id, token: 'synthetic-one-time-token' }; }

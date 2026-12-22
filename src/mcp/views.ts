@@ -3,7 +3,7 @@ import { MAX_SCAN_CHARS } from '../core/filter.js';
 import type { CalendarEvent, CalendarInfo, FreeBusyResult } from '../core/calendar.js';
 import type { ChatMessage, ChatSpace } from '../core/chat.js';
 import type { InboxReport } from '../core/report.js';
-import type { MailMessage } from '../core/types.js';
+import type { MailAttachment, MailMessage } from '../core/types.js';
 import type { ReportConfig } from '../store/store.js';
 
 /** Explicit field picks: a provider adding a field must not automatically expose it. */
@@ -23,6 +23,10 @@ export function summaryView(mailboxId: string, message: MailMessage) {
   };
 }
 
+export function attachmentMetadataView(attachment: MailAttachment, size = attachment.size) {
+  return { filename: sanitizeInline(attachment.filename), mime_type: sanitizeInline(attachment.mimeType), size };
+}
+
 export function messageView(mailboxId: string, message: MailMessage) {
   return {
     mailbox: mailboxId,
@@ -38,9 +42,7 @@ export function messageView(mailboxId: string, message: MailMessage) {
     category: message.category,
     attachments: message.attachments.map((attachment) => ({
       id: attachment.id,
-      filename: sanitizeInline(attachment.filename),
-      mime_type: sanitizeInline(attachment.mimeType),
-      size: attachment.size,
+      ...attachmentMetadataView(attachment),
     })),
     // Never longer than the filter's scan window, so nothing unscanned is returned.
     body: message.bodyText.slice(0, MAX_SCAN_CHARS),

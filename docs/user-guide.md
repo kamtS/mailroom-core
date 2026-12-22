@@ -56,11 +56,25 @@ Selecting the same account updates its saved connection. Privacy settings and ex
 
 The filter withholds matching messages, including many password resets and one-time codes. It can miss sensitive mail and hide ordinary mail. Filter accuracy and long-term reliability remain unverified.
 
-Attachments decoded as text are scanned. Binary attachments, such as PDFs and images that cannot be decoded as text, are not scanned internally. Their parent message and filename are checked. A sensitive document can still pass.
+Attachments decoded as text are scanned. Binary attachments, such as PDFs and images that cannot be decoded as text, are not scanned internally. New assistants receive only the filename, type and size, with a withheld note. You can allow downloads in the assistant's [mail policy](#set-an-assistants-mail-policy). The parent message and filename are still checked first, but a sensitive document can pass.
 
 Inbox reports read metadata: details such as sender, date and labels, rather than subjects or bodies. Only sender-based filter rules apply to reports. An ordinary sender's address and count can therefore appear despite sensitive message content.
 
 The inbox inspector displays counts of custom rules, disabled rules and allowed senders. Detailed rule changes and report privacy settings use the owner CLI; see [Tool and CLI reference](reference.md#owner-cli).
+
+## Set an assistant's mail policy
+
+Select an assistant, change **Mail policy**, then select **Save mail policy**. The policy applies to that assistant across all its inboxes. Changes take effect on its next request.
+
+| Setting | Default | Effect |
+| --- | --- | --- |
+| **Sends per hour across all inboxes** | 60 | Limits send attempts in any rolling 60 minutes. Failed and uncertain attempts count. Repeating a request with the same identifier does not. |
+| **Allowed recipient domains** | Blank | Blank allows every domain. Otherwise every To, Cc and Bcc address must use a listed domain. `example.com` does not cover `sub.example.com`. |
+| **Unscanned binary attachments** | Withhold bytes | **Allow bytes** lets the assistant download files Mailroom cannot scan. |
+
+These settings grant nothing: sending still needs the inbox allowance and a **Send** grant.
+
+When you upgrade from a version without mail policies, existing assistants keep binary downloads (**Allow bytes**) and get the 60-per-hour send cap with no domain limit. Assistants connected after the upgrade start with **Withhold bytes**. Review existing assistants after upgrading.
 
 ## Understand where mail goes
 

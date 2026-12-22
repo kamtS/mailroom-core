@@ -6,6 +6,7 @@
 - **Explicit upgrade only.** Defaults and existing read grants stay read-only. Default reconnect requests readonly scopes, removes write grants and write availability atomically, and never expands existing authority. Explicit per-inbox reconsent selects the new ceiling, removes grants outside it and adds no grants. Known requested scopes are validated at consent; refresh rejects scope expansion, unknown scopes and missing read scope. A valid downscope is persisted and operations lacking actual scopes fail closed.
 - **Bounded writes.** Separate draft, organise and send tools, no raw requests, arbitrary headers, attachments, trash or permanent delete. Targeted organisation fetches and filters the message first; missing and withheld targets are indistinguishable. A write-only assistant gets a local receipt, not message content or provider ids.
 - **Durable write intent.** SQLite reserves a client/inbox/capability/request-id and payload hash and records audit intent before effect. Failure prevents the provider call. Outcomes are audited afterwards. Identical replay returns the saved receipt; changed-payload reuse is refused. A crash or failed outcome audit leaves an uncertain record. Mailroom avoids automatic retries after provider errors and network failures. An uncertain result requires human reconciliation; a new identifier can duplicate a remote effect. This is local replay protection, not provider exactly-once delivery or rollback.
+- **Send policy.** Each assistant defaults to 60 send attempts in a rolling hour, counted across all inboxes from the durable intent records. Attempts with a failed or uncertain outcome count. A replay returns the stored receipt and uses no quota. An optional list of exact, case-insensitive domains applies to every To, Cc and Bcc recipient; subdomains need their own entry and an empty list allows all domains. A refusal happens before the provider call and is audited. Set both in the assistant's **Mail policy** in the owner dashboard.
 - **Outlook (experimental) is read-only, enforced by Microsoft.** Outlook requests only delegated `Mail.Read`, plus `User.Read` to learn the account address and `offline_access` for a refresh token. A token carrying anything wider, or any unknown scope, is refused at consent and at every refresh, and a stored row with such scopes maps to no capability. `GraphClient` only has GET. Outlook does not implement `MailProvider.writes`, so draft, organise and send are unavailable on it.
 - **Client tokens.** Random 256-bit tokens, shown once, stored as SHA-256 hashes,
   compared in constant time, checked against the database on every request so
@@ -27,6 +28,10 @@
 - **Attachment scanning.** Attachments are classified by decoding them, not by the
   type the sender declared. Anything that decodes as text is scanned with the subject
   and body rules, and refused if it matches.
+- **Binary attachments.** Content that does not decode as text cannot be scanned. New
+  assistants get its filename, type and size with a withheld note, and no bytes. The
+  owner can allow base64 downloads per assistant in **Mail policy**. Upgrading from a
+  version without this setting keeps downloads allowed for assistants that already exist.
 - **Untrusted content marking.** All email-derived content sits inside a marked
   block with a per-response random boundary, and every `<` inside it is JSON-escaped,
   so content cannot contain a tag. HTML is reduced to text. Remote images, tracking
@@ -56,11 +61,11 @@
   - **Outlook embedded mail is read one level deep.** A message attached to a message
     is judged with the outer one and its body joins the outer body. Anything nested
     deeper, and attached `.eml` files, are not judged and are never offered to clients.
-  - **Binary attachments are not scanned.** Content that cannot be decoded as text
-    (PDFs, images, Office files, ZIPs) is returned as base64 if its message passed the
-    filter. Only the filename and the parent message are checked. A bank statement PDF
-    from an unknown sender, with a neutral filename, gets through. If that matters,
-    do not grant the mailbox.
+  - **Allowed binary downloads are not scanned.** For an assistant allowed to download
+    them, content that cannot be decoded as text (PDFs, images, Office files, ZIPs) is
+    returned as base64 if its message passed the filter. Only the filename and the parent
+    message are checked. A bank statement PDF from an unknown sender, with a neutral
+    filename, gets through. If that matters, set the assistant to **Withhold bytes**.
   - False positives are expected and accepted: ordinary mail mentioning a code near
     digits, or a sign-in, is withheld. Tune with `mailroom rules`.
   - It covers English plus a few common translations. Tune it for your banks.
@@ -81,5 +86,6 @@
   and re-add mailboxes.
 - **The audit log is for accountability, not tamper-proofing,** and search queries in
   it can themselves be revealing. It lives in the same database and is not pruned.
-- **Rate limits** are in memory. MCP limits requests per authenticated client.
-  Owner sign-in limits attempts per client IP and across all clients.
+- **Request rate limits** are in memory. MCP limits requests per authenticated client.
+  Owner sign-in limits attempts per client IP and across all clients. The hourly send
+  cap is separate: it is counted from the database and survives restarts.

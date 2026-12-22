@@ -324,7 +324,7 @@ const CAP = {
   calendar_read:{L:'K',name:'Calendar read',desc:'Experimental. Tested with a synthetic Google provider. Read events and free/busy times from this Google account’s calendars, with the same sensitive-content filter. Separate from mail access.'},
   draft:{L:'D',name:'Draft',desc:'Experimental. Tested with a synthetic Gmail provider. Write plain-text drafts. Can’t send them or edit existing drafts.'},
   organize:{L:'O',name:'Organise',desc:'Experimental. Tested with a synthetic Gmail provider. Labels, archive and read/unread on visible mail. Never trashes or deletes.'},
-  send:{L:'S',name:'Send',desc:'Experimental. Tested with a synthetic Gmail provider. Email anyone as you. Mailroom can’t recall a sent email and never retries automatically. If a send is uncertain, check Gmail.'}};
+  send:{L:'S',name:'Send',desc:'Experimental. Tested with a synthetic Gmail provider. Send email as you within this assistant’s mail policy. Mailroom can’t recall a sent email and never retries automatically. If a send is uncertain, check Gmail.'}};
 const APPS = {
   vscode:{name:'VS Code',d:'Streamable HTTP with a password prompt for the key.',ok:true},
   claudecode:{name:'Claude Code',d:'Remote MCP server with a header.',ok:true},
@@ -336,8 +336,8 @@ const APPS = {
 const pastDisclosure = 'This stops future access through Mailroom. It can’t recall mail already returned or stop onward sharing through other tools.';
 let stale = false, oauthPending = false, state, csrf = '', busy = false, networkInterrupted = false, armed = null, pending = null, drag = null, pop = null, connect = null, poll = null, lastPointer = 0, hot = null;
 let view = (W.innerWidth || 1200) <= 700 ? 'grid' : 'wire';
-const friendly = {connection_wrong_account_connected:'A different connected inbox was selected at Google. Nothing changed here. Its Google consent was not revoked; review that account separately, then try again with the intended inbox.',provider_conflict:'That email address is already connected through another provider. Disconnect it first.',invalid_imap_config:'Check the IMAP host, port, email address and app password, then try again.',imap_auth_failed:'IMAP sign-in failed. Check the username and app password on your mail server.',imap_connection_failed:'Couldn’t reach the IMAP server over TLS. Check the host, port and server settings.',unauthorized:'Your owner session has ended. Sign in again.',rate_limited:'Too many requests. Wait a minute and try again.',invalid_or_duplicate_name:'Use a unique name with letters, numbers, spaces, dots or hyphens.',last_client_required:'Keep at least one assistant connected so Mailroom can restart. Connect a replacement first.',connection_failed_start_again:'The connection couldn’t be completed. No assistant got new access. Start again and paste the full address from the final localhost page.',connection_expired:'This sign-in has expired. Start again.',csrf_required:'Reload this page before trying again.',capability_unavailable:'That permission isn’t allowed on this inbox yet.',invalid_grant:'That assistant or inbox no longer exists. The page has been refreshed.'};
-const actionNames = {list_mailboxes:'Listed inboxes',search:'Searched mail',get_thread:'Read a conversation',get_message:'Read a message',get_attachment:'Read an attachment',inbox_report:'Requested an inbox report',list_calendars:'Listed calendars',list_events:'Listed calendar events',get_event:'Read a calendar event',free_busy:'Checked free/busy times',list_chat_spaces:'Listed Chat spaces',list_chat_messages:'Listed Chat messages',get_chat_thread:'Read a Chat thread',create_draft:'Requested a draft',send_email:'Requested an email send',organize_message:'Requested mail organisation','owner.client_create':'Connected an assistant','owner.client_revoke':'Disconnected an assistant','owner.grant_add':'Gave a permission','owner.grant_remove':'Removed a permission','owner.grants_remove_all':'Unplugged a cable','owner.capability_ceiling':'Changed inbox permissions','owner.filter_change':'Changed the sensitive-mail filter','owner.mailbox_disconnect':'Disconnected an inbox','owner.mailbox_connect':'Connected an inbox'};
+const friendly = {connection_wrong_account_connected:'A different connected inbox was selected at Google. Nothing changed here. Its Google consent was not revoked; review that account separately, then try again with the intended inbox.',provider_conflict:'That email address is already connected through another provider. Disconnect it first.',invalid_imap_config:'Check the IMAP host, port, email address and app password, then try again.',imap_auth_failed:'IMAP sign-in failed. Check the username and app password on your mail server.',imap_connection_failed:'Couldn’t reach the IMAP server over TLS. Check the host, port and server settings.',unauthorized:'Your owner session has ended. Sign in again.',rate_limited:'Too many requests. Wait a minute and try again.',invalid_or_duplicate_name:'Use a unique name with letters, numbers, spaces, dots or hyphens.',last_client_required:'Keep at least one assistant connected so Mailroom can restart. Connect a replacement first.',connection_failed_start_again:'The connection couldn’t be completed. No assistant got new access. Start again and paste the full address from the final localhost page.',connection_expired:'This sign-in has expired. Start again.',csrf_required:'Reload this page before trying again.',capability_unavailable:'That permission isn’t allowed on this inbox yet.',invalid_grant:'That assistant or inbox no longer exists. The page has been refreshed.',invalid_client_config:'Enter a positive whole number for the hourly limit and exact domain names such as example.com.'};
+const actionNames = {list_mailboxes:'Listed inboxes',search:'Searched mail',get_thread:'Read a conversation',get_message:'Read a message',get_attachment:'Read an attachment',inbox_report:'Requested an inbox report',list_calendars:'Listed calendars',list_events:'Listed calendar events',get_event:'Read a calendar event',free_busy:'Checked free/busy times',list_chat_spaces:'Listed Chat spaces',list_chat_messages:'Listed Chat messages',get_chat_thread:'Read a Chat thread',create_draft:'Requested a draft',send_email:'Requested an email send',organize_message:'Requested mail organisation','owner.client_create':'Connected an assistant','owner.client_config':'Changed an assistant’s mail policy','owner.client_revoke':'Disconnected an assistant','owner.grant_add':'Gave a permission','owner.grant_remove':'Removed a permission','owner.grants_remove_all':'Unplugged a cable','owner.capability_ceiling':'Changed inbox permissions','owner.filter_change':'Changed the sensitive-mail filter','owner.mailbox_disconnect':'Disconnected an inbox','owner.mailbox_connect':'Connected an inbox'};
 const ALIASES = {owner:'Owner'};
 const alias = (name) => Object.hasOwn(ALIASES, name) ? ALIASES[name] : name;
 const when = (value) => value ? new Date(value).toLocaleString([], {month:'short',day:'numeric',hour:'numeric',minute:'2-digit'}) : 'never';
@@ -898,6 +898,30 @@ function agentPanel(agentName, confirmed) {
   }
   openDrawer('Agent · ' + members.length + (members.length === 1 ? ' surface' : ' surfaces'), agentName, [confirmedBox(confirmed), integrationBox(members), surfaces, accounts].filter(Boolean));
 }
+function clientPolicyBox(a) {
+  const config = a.config;
+  const limit = h('input', {type:'number', min:1, step:1, required:true, value:config.sendsPerHour});
+  const domains = h('input', {type:'text', value:config.recipientDomains.join(', '), spellcheck:false, autocomplete:'off'});
+  const binary = h('select', {},
+    h('option', {value:'deny', selected:config.binaryAttachments === 'deny', text:'Withhold bytes'}),
+    h('option', {value:'allow', selected:config.binaryAttachments === 'allow', text:'Allow bytes'}));
+  return box('Mail policy',
+    h('label', {class:'field'}, 'Sends per hour across all inboxes', limit),
+    h('label', {class:'field'}, 'Allowed recipient domains', domains),
+    h('p', {class:'small muted', text:'Use comma-separated exact domains. Leave blank to allow all domains.'}),
+    h('label', {class:'field'}, 'Unscanned binary attachments', binary),
+    btn('Save mail policy', async () => {
+      if (!limit.reportValidity()) return;
+      await api('client/config', {clientId:a.id, config:{
+        sendsPerHour:limit.valueAsNumber,
+        recipientDomains:domains.value.split(',').map(domain => domain.trim()).filter(Boolean),
+        binaryAttachments:binary.value,
+      }});
+      await refresh();
+      asstPanel(a.id);
+      toast('Mail policy saved');
+    }, 'primary'));
+}
 function asstPanel(aId, confirmed) {
   const a = asst(aId); if (!a) return;
   const ins = inboxes().filter(m => capsOf(aId, m.id).length), last = assistants().length <= 1, group = agentOf(a);
@@ -922,7 +946,7 @@ function asstPanel(aId, confirmed) {
   }
   const wired = box('Wired to', ...(ins.length ? ins.map(m => line(h('b', {text:m.address}), letters(aId, m.id))) : [h('p', {class:'muted', text:'Nothing yet. Drag a cable from its plug to an inbox.'})]));
   const disc = box('Disconnect', h('p', {class:'small muted', text:'Its key stops working and every cable is unplugged. The app itself isn’t touched. Lost the key? Connect it again, then disconnect this one.'}), btn('Disconnect ' + alias(a.name), async () => revoke(a), 'danger', {disabled:last, title:last ? 'Connect a replacement before disconnecting the last assistant.' : undefined}), last ? h('p', {class:'small muted', text:'This is the last connected assistant. Connect a replacement first.'}) : null);
-  openDrawer('Assistant', alias(a.name), [confirmedBox(confirmed), conn, integrationBox([a]), accounts, wired, disc].filter(Boolean));
+  openDrawer('Assistant', alias(a.name), [confirmedBox(confirmed), conn, integrationBox([a]), a.config && clientPolicyBox(a), accounts, wired, disc].filter(Boolean));
 }
 function revoke(a) {
   const ins = inboxes().filter(m => capsOf(a.id, m.id).length);
@@ -1098,7 +1122,7 @@ export function page(authenticated: boolean, nonce: string): string {
   <section class="lede" aria-labelledby="page-title"><h1 id="page-title">Who can use which inbox</h1><div class="seg" role="group" aria-label="View"><button id="view-wire" type="button" aria-pressed="true">Wiring</button><button id="view-grid" type="button" aria-pressed="false">Grid</button></div><div id="notices" class="notices" role="status" aria-live="polite"></div><div class="legend" aria-hidden="true"><span class="k"><span class="swatch"></span>Access</span><span class="k"><span class="swatch s"></span>Can send</span><span class="k"><span class="swatch f"></span>Filter off</span><span class="sep"></span><span class="k"><span class="L on">R</span>Read</span><span class="k"><span class="L on">C</span>Chat</span><span class="k"><span class="L on">K</span>Calendar</span><span class="k"><span class="L on">D</span>Draft</span><span class="k"><span class="L on">O</span>Organise</span><span class="k"><span class="L on s">S</span>Send</span></div></section>
   <div id="setup" class="setup" hidden></div>
   <div id="board-area"></div>
-  <details class="disclosure"><summary>What leaves Mailroom</summary><ul><li>Read covers all mail in one inbox that passes its filter. There are no per-label or per-sender limits.</li><li>Mail an assistant reads reaches that assistant’s AI provider under its terms. Mailroom doesn’t record which provider that is.</li><li>The sensitive-mail filter is per inbox and heuristic. It can miss sensitive mail, and binary attachment contents are unscanned.</li><li>Experimental Draft, Organise and Send need the inbox to allow them and their own tick on a cable. Text only: no attachments, trash or permanent delete. Sending can’t be recalled; if completion is uncertain, History says so.</li><li>Unplugging or disconnecting stops future access through Mailroom. It can’t recall mail already returned or stop onward sharing through other tools.</li></ul></details>
+  <details class="disclosure"><summary>What leaves Mailroom</summary><ul><li>Read covers all mail in one inbox that passes its filter. There are no per-label or per-sender limits.</li><li>Mail an assistant reads reaches that assistant’s AI provider under its terms. Mailroom doesn’t record which provider that is.</li><li>The sensitive-mail filter is per inbox and heuristic. It can miss sensitive mail, and binary attachment contents are unscanned. Each assistant’s mail policy sets whether it can download them.</li><li>Experimental Draft, Organise and Send need the inbox to allow them and their own tick on a cable. Text only: no attachments, trash or permanent delete. Sending can’t be recalled; if completion is uncertain, History says so. The assistant’s mail policy caps sends per hour and can limit recipient domains.</li><li>Unplugging or disconnecting stops future access through Mailroom. It can’t recall mail already returned or stop onward sharing through other tools.</li></ul></details>
   </main>
   <footer><span>Nothing is wired until you wire it. An assistant gets only the permissions on its cable.</span><span id="updated">Owner access only</span></footer>
   <div id="pop" class="pop" role="dialog" aria-modal="false" aria-labelledby="pop-title" hidden></div>

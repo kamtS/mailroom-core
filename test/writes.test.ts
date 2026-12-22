@@ -113,6 +113,91 @@ describe('durable intent, replay and uncertain completion', () => {
   });
 });
 
+describe('send policy', () => {
+  it('enforces the hourly limit across mailboxes and clients independently, including uncertain attempts and replays', async () => {
+    enable(['send']);
+    const ownerConfig = h.store.getClientById(h.owner.id)!.config;
+    h.store.updateClientConfig(h.owner.id, { ...ownerConfig, sendsPerHour: 2 });
+    const second = h.store.upsertMailbox(parseEncryptionKey(TEST_KEY), {
+      provider: 'gmail', address: 'second@example.com', oauthClient: 'default', refreshToken: 'other',
+      scopes: scopesForCapabilities(CAPABILITIES), capabilities: ['read', 'send'],
+    });
+    h.store.addGrant(h.owner.id, second.id, 'send');
+    h.store.addGrant(h.other.id, h.mailboxId, 'send');
+    const client = await h.connect(h.owner.token);
+    const parallel = await h.connect(h.owner.token);
+    const other = await h.connect(h.other.token);
+    const start = Date.now();
+    const clock = vi.spyOn(Date, 'now').mockReturnValue(start);
+    h.gmail.state.failures.push({ status: 500 });
+    const first = await h.call(client, 'send_email', args());
+    expect(JSON.parse(first.text)).toMatchObject({ status: 'uncertain' });
+    const secondArgs = { ...args(), mailbox: second.id };
+    const thirdArgs = { ...args(), request_id: 'stable_request_0003' };
+    const remaining = await Promise.all([
+      h.call(client, 'send_email', secondArgs),
+      h.call(parallel, 'send_email', thirdArgs),
+    ]);
+    expect(remaining.map(r => JSON.parse(r.text).status).sort()).toEqual(['ok', 'rate_limited']);
+    const blockedArgs = remaining[0]!.isError ? secondArgs : thirdArgs;
+    expect(JSON.parse(remaining.find(r => r.isError)!.text)).toMatchObject({ status: 'rate_limited', retry_after_seconds: 3600 });
+    expect(h.store.tailAudit(10)).toEqual(expect.arrayContaining([expect.objectContaining({ tool: 'send_email', outcome: 'rate_limited', blockedCount: 1 })]));
+    expect(JSON.parse((await h.call(client, 'send_email', args())).text)).toMatchObject({ status: 'uncertain', replayed: true });
+    expect(writes()).toHaveLength(2);
+    expect((await h.call(other, 'send_email', args())).isError).toBe(false);
+    clock.mockReturnValue(start + 3_599_999);
+    expect(JSON.parse((await h.call(client, 'send_email', blockedArgs)).text)).toMatchObject({ status: 'rate_limited', retry_after_seconds: 1 });
+    clock.mockReturnValue(start + 3_600_000);
+    expect((await h.call(client, 'send_email', blockedArgs)).isError).toBe(false);
+    expect(writes()).toHaveLength(4);
+  });
+
+  it('applies an opt-in exact domain allowlist to all to, cc and bcc recipients', async () => {
+    enable(['send']);
+    const client = await h.connect(h.owner.token);
+    const outside = { ...args(), to: ['person@other.test'] };
+    expect((await h.call(client, 'send_email', outside)).isError).toBe(false);
+    h.store.updateClientConfig(h.owner.id, { ...h.store.getClientById(h.owner.id)!.config, sendsPerHour: 2, recipientDomains: ['example.com'] });
+    const next = { ...args(), request_id: 'stable_request_0002' };
+    for (const field of ['to', 'cc', 'bcc']) {
+      const response = await h.call(client, 'send_email', { ...next, [field]: ['person@sub.example.com'] });
+      expect(response.isError).toBe(true);
+      expect(JSON.parse(response.text)).toMatchObject({ status: 'recipient_not_allowed' });
+      expect(h.store.tailAudit(1)[0]).toMatchObject({ outcome: 'recipient_not_allowed', blockedCount: 1 });
+    }
+    expect(writes()).toHaveLength(1);
+    expect((await h.call(client, 'send_email', { ...next, cc: ['cc@EXAMPLE.com'], bcc: ['bcc@example.com'] })).isError).toBe(false);
+    expect(writes()).toHaveLength(2);
+  });
+});
+
+describe('send policy replays', () => {
+  it('replays a stored receipt without using quota or being blocked by a later policy', async () => {
+    enable(['send']);
+    const setPolicy = (change: object) => h.store.updateClientConfig(h.owner.id, { ...h.store.getClientById(h.owner.id)!.config, ...change });
+    const intents = () => h.store.tailAudit(100).filter(a => a.tool === 'send_email' && a.outcome === 'intent').length;
+    setPolicy({ sendsPerHour: 2 });
+    const client = await h.connect(h.owner.token);
+    expect((await h.call(client, 'send_email', args())).isError).toBe(false);
+    for (let replay = 0; replay < 3; replay++) expect(JSON.parse((await h.call(client, 'send_email', args())).text)).toMatchObject({ status: 'ok', replayed: true });
+    expect(intents()).toBe(1);
+    expect((await h.call(client, 'send_email', { ...args(), request_id: 'stable_request_0002' })).isError).toBe(false);
+    setPolicy({ sendsPerHour: 1, recipientDomains: ['elsewhere.example'] });
+    expect(JSON.parse((await h.call(client, 'send_email', args())).text)).toMatchObject({ status: 'ok', replayed: true });
+    expect(JSON.parse((await h.call(client, 'send_email', { ...args(), request_id: 'stable_request_0003' })).text)).toMatchObject({ status: 'recipient_not_allowed' });
+    expect(intents()).toBe(2); expect(writes()).toHaveLength(2);
+  });
+
+  it('never reports a racing duplicate as rate limited when its twin used the last slot', async () => {
+    enable(['send']);
+    h.store.updateClientConfig(h.owner.id, { ...h.store.getClientById(h.owner.id)!.config, sendsPerHour: 1 });
+    const clients = await Promise.all([h.connect(h.owner.token), h.connect(h.owner.token)]);
+    const statuses = (await Promise.all(clients.map(client => h.call(client, 'send_email', args())))).map(r => JSON.parse(r.text).status);
+    expect(statuses).toContain('ok'); expect(statuses).not.toContain('rate_limited');
+    expect(writes()).toHaveLength(1);
+  });
+});
+
 describe('targets, races and bounded input', () => {
   it('cancels both targeted-message and label preparation before contacting Gmail', async () => {
     const provider = new GmailProvider(new GmailClient({ baseUrl: h.gmail.endpoints.apiBaseUrl, tokens: { getAccessToken: async () => 'unused', invalidate: () => undefined } }));

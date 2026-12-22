@@ -136,12 +136,12 @@ describe('durable migration and replay records', () => {
     let persistent=new Store(path);
     try {
       persistent.initialiseKey(key);const m=persistent.upsertMailbox(key,{provider:'gmail',address:'migration@example.com',oauthClient:'default',refreshToken:'r',scopes:['readonly-synthetic']});const c=createClient(persistent,'migration-agent');persistent.addGrant(c.id,m.id,'read');
-      persistent.db.exec('DROP TABLE write_intents; ALTER TABLE clients DROP COLUMN agent; ALTER TABLE clients DROP COLUMN runtime; ALTER TABLE clients DROP COLUMN device; UPDATE schema_version SET version = 1;');persistent.close();persistent=new Store(path);
+      persistent.db.exec('DROP TABLE write_intents; DROP INDEX audit_send_intents; ALTER TABLE clients DROP COLUMN config_json; ALTER TABLE clients DROP COLUMN agent; ALTER TABLE clients DROP COLUMN runtime; ALTER TABLE clients DROP COLUMN device; UPDATE schema_version SET version = 1;');persistent.close();persistent=new Store(path);
       expect(persistent.listGrants().map(g=>g.capability)).toEqual(['read']);expect(persistent.getMailbox(m.id)!.config.capabilities).toEqual(['read']);expect(persistent.getMailbox(m.id)!.scopes).toEqual(['readonly-synthetic']);
       const entry={clientId:c.id,mailboxId:m.id,tool:'send_email',messageIds:[],blockedCount:0,outcome:'intent'};
-      persistent.beginWrite(entry,'send','stable-pending-request','opaque-hash');persistent.close();persistent=new Store(path);
+      persistent.beginWrite(entry,'send','stable-pending-request','opaque-hash',['alice@example.com']);persistent.close();persistent=new Store(path);
       expect(persistent.getWriteIntent(c.id,m.id,'send','stable-pending-request')).toEqual({payload_hash:'opaque-hash',outcome:'uncertain'});
-      expect(()=>persistent.beginWrite(entry,'send','stable-pending-request','opaque-hash')).toThrow();
+      expect(()=>persistent.beginWrite(entry,'send','stable-pending-request','opaque-hash',['alice@example.com'])).toThrow();
       persistent.finishWrite(entry,'send','stable-pending-request','ok');persistent.close();persistent=new Store(path);
       expect(persistent.getWriteIntent(c.id,m.id,'send','stable-pending-request')?.outcome).toBe('ok');
     } finally {persistent.close();rmSync(directory,{recursive:true,force:true});}
@@ -157,9 +157,81 @@ describe('client identity', () => {
       const old = createClient(persistent, 'plain'); const full = createClient(persistent, 'laptop', { agent: 'synthetic-agent', runtime: 'T3 Code', device: 'Test laptop' });
       expect(persistent.getClientById(old.id)).toMatchObject({ agent: null, runtime: null, device: null });
       expect(persistent.getClientById(full.id)).toMatchObject({ agent: 'synthetic-agent', runtime: 'T3 Code', device: 'Test laptop' });
-      persistent.db.exec('ALTER TABLE clients DROP COLUMN agent; ALTER TABLE clients DROP COLUMN runtime; ALTER TABLE clients DROP COLUMN device; UPDATE schema_version SET version = 2;');
+      persistent.db.exec('DROP INDEX audit_send_intents; ALTER TABLE clients DROP COLUMN config_json; ALTER TABLE clients DROP COLUMN agent; ALTER TABLE clients DROP COLUMN runtime; ALTER TABLE clients DROP COLUMN device; UPDATE schema_version SET version = 2;');
       persistent.close(); persistent = new Store(path);
       expect(persistent.getClientById(full.id)).toMatchObject({ name: 'laptop', agent: null, runtime: null, device: null });
+    } finally { persistent.close(); rmSync(directory, { recursive: true, force: true }); }
+  });
+});
+
+describe('client mail policy', () => {
+  it('grandfathers existing binary access once, defaults new clients to deny and preserves changes on reopen', async () => {
+    const { mkdtempSync, rmSync } = await import('node:fs');
+    const { tmpdir } = await import('node:os');
+    const { join } = await import('node:path');
+    const directory = mkdtempSync(join(tmpdir(), 'mailroom-client-policy-'));
+    const path = join(directory, 'state.db');
+    let persistent = new Store(path);
+    try {
+      const legacy = createClient(persistent, 'legacy');
+      persistent.db.exec('DROP INDEX audit_send_intents; ALTER TABLE clients DROP COLUMN config_json; UPDATE schema_version SET version = 3;');
+      persistent.close();
+      persistent = new Store(path);
+      expect(persistent.getClientById(legacy.id)?.config).toEqual({ binaryAttachments: 'allow', sendsPerHour: 60, recipientDomains: [] });
+      const current = createClient(persistent, 'current');
+      const defaultConfig = { binaryAttachments: 'deny', sendsPerHour: 60, recipientDomains: [] };
+      expect(persistent.getClientById(current.id)?.config).toEqual(defaultConfig);
+      persistent.updateClientConfig(legacy.id, { binaryAttachments: 'deny', sendsPerHour: 5, recipientDomains: ['Example.COM'] });
+      persistent.close();
+      persistent = new Store(path);
+      expect(persistent.getClientById(legacy.id)?.config).toEqual({ binaryAttachments: 'deny', sendsPerHour: 5, recipientDomains: ['example.com'] });
+      expect(persistent.getClientById(current.id)?.config).toEqual(defaultConfig);
+    } finally { persistent.close(); rmSync(directory, { recursive: true, force: true }); }
+  });
+
+  it('rolls the whole upgrade back when a migration fails, then grandfathers on a clean retry', async () => {
+    const { mkdtempSync, rmSync } = await import('node:fs');
+    const { tmpdir } = await import('node:os');
+    const { join } = await import('node:path');
+    const { DatabaseSync } = await import('node:sqlite');
+    const directory = mkdtempSync(join(tmpdir(), 'mailroom-migration-rollback-'));
+    const path = join(directory, 'state.db');
+    let persistent: Store | undefined = new Store(path);
+    try {
+      const legacy = createClient(persistent, 'legacy');
+      // The clashing index makes the last statement of the last migration fail, after earlier ones ran.
+      persistent.db.exec(`DROP INDEX audit_send_intents; CREATE INDEX audit_send_intents ON audit (time);
+        ALTER TABLE clients DROP COLUMN config_json; ALTER TABLE clients DROP COLUMN agent; ALTER TABLE clients DROP COLUMN runtime;
+        ALTER TABLE clients DROP COLUMN device; UPDATE schema_version SET version = 2;`);
+      persistent.close(); persistent = undefined;
+      expect(() => new Store(path)).toThrow(/audit_send_intents/);
+      const raw = new DatabaseSync(path);
+      try {
+        expect(raw.prepare('SELECT version FROM schema_version').all().map(row => row.version)).toEqual([2]);
+        const columns = raw.prepare("SELECT name FROM pragma_table_info('clients')").all().map(row => row.name);
+        for (const column of ['agent', 'runtime', 'device', 'config_json']) expect(columns).not.toContain(column);
+        raw.exec('DROP INDEX audit_send_intents');
+      } finally { raw.close(); }
+      persistent = new Store(path);
+      expect(persistent.getClientById(legacy.id)).toMatchObject({ name: 'legacy', config: { binaryAttachments: 'allow', sendsPerHour: 60, recipientDomains: [] } });
+    } finally { persistent?.close(); rmSync(directory, { recursive: true, force: true }); }
+  });
+
+  it('enforces the 60-attempt default across mailboxes and a database reopen', async () => {
+    const { mkdtempSync, rmSync } = await import('node:fs');
+    const { tmpdir } = await import('node:os');
+    const { join } = await import('node:path');
+    const directory = mkdtempSync(join(tmpdir(), 'mailroom-send-cap-'));
+    const path = join(directory, 'state.db');
+    let persistent = new Store(path);
+    try {
+      const client = createClient(persistent, 'sender');
+      const entry = { clientId: client.id, mailboxId: mailbox.id, tool: 'send_email', messageIds: [], blockedCount: 0, outcome: 'intent' };
+      for (let attempt = 1; attempt <= 60; attempt++) persistent.beginWrite({ ...entry, mailboxId: attempt % 2 ? mailbox.id : 'another-mailbox' }, 'send', String(attempt), 'opaque-hash', ['alice@example.com']);
+      persistent.close();
+      persistent = new Store(path);
+      expect(() => persistent.beginWrite(entry, 'send', '61', 'opaque-hash', ['alice@example.com'])).toThrow(expect.objectContaining({ code: 'rate_limited', status: 429 }));
+      expect(persistent.getWriteIntent(client.id, mailbox.id, 'send', '61')).toBeUndefined();
     } finally { persistent.close(); rmSync(directory, { recursive: true, force: true }); }
   });
 });

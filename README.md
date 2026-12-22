@@ -98,7 +98,7 @@ The [Compose quickstart](docs/install.md#docker-compose) builds from the provide
 
 Mailroom stores provider credentials encrypted in SQLite. An MCP request needs an active assistant token, an exact inbox grant, an inbox capability ceiling that permits the operation, and verified provider authority. New tokens start with no access. New connections start read-only. The owner dashboard manages all four controls through connection and grant settings.
 
-Mailroom audits tool calls before returning mailbox content. Experimental Gmail writes also require a separate inbox upgrade and a durable record of intent before contacting the provider. An uncertain write outcome needs human reconciliation. See the [security model](docs/security-model.md).
+Mailroom audits tool calls before returning mailbox content. Experimental Gmail writes also require a separate inbox upgrade and a durable record of intent before contacting the provider. An uncertain write outcome needs human reconciliation. Each assistant is limited to 60 send attempts an hour by default, with an optional recipient domain allowlist. See the [security model](docs/security-model.md).
 
 ## Providers and verification limits
 
@@ -116,7 +116,7 @@ For 1.0, the target is live Gmail, IMAP and Outlook reads plus verification of a
 
 ## Limits
 
-- Read access covers all unfiltered mail in the granted inbox. The filter can miss sensitive mail or hide ordinary mail. Text attachments are scanned, while binary contents remain unscanned. The attachment limit is up to 25 MiB (default and maximum) and can exceed a client's response budget.
+- Read access covers all unfiltered mail in the granted inbox. The filter can miss sensitive mail or hide ordinary mail. Text attachments are scanned, while binary contents remain unscanned. New assistants receive only metadata for binary attachments unless the owner allows downloads; assistants that already existed when you upgraded keep binary downloads. The attachment limit is up to 25 MiB (default and maximum) and can exceed a client's response budget.
 - Returned content may leave your network through the assistant or its model provider. Mailroom marks mail as untrusted. Model behaviour remains outside its control. Control of the running gateway can expose the broader provider credentials it holds.
 - Assistants need network access to Mailroom and support for a custom `Authorization` header. OAuth-only MCP connectors cannot connect directly. Keep HTTP on loopback and use HTTPS for network access. See [operations](docs/operations.md).
 - Not in this version: Outlook or IMAP writes, per-label or per-sender grants, encryption key rotation, OAuth for remote connectors (such as Claude.ai or Claude Desktop connectors), and multi-owner installations (one owner per server).

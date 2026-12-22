@@ -147,6 +147,7 @@ export type ProviderErrorCode =
   | 'auth_expired'
   | 'scope_violation'
   | 'rate_limited'
+  | 'recipient_not_allowed'
   | 'upstream_error'
   | 'uncertain'
   | 'unsupported';
@@ -158,6 +159,7 @@ export class ProviderError extends Error {
     readonly code: ProviderErrorCode,
     message: string,
     readonly status?: number,
+    readonly retryAfterSeconds?: number,
   ) {
     super(message);
   }

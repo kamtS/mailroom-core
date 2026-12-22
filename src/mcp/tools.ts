@@ -18,7 +18,7 @@ import type { CalendarEvent, CalendarInfo } from '../core/calendar.js';
 import type { ChatMessage, ChatSpace } from '../core/chat.js';
 import type { ProviderRegistry } from '../providers/registry.js';
 import type { MailboxRecord, Store } from '../store/store.js';
-import { calendarView, chatMessageSummaryView, chatMessageView, chatSpaceView, eventDetailView, eventSummaryView, eventText, freeBusyView, messageView, reportView, summaryView } from './views.js';
+import { attachmentMetadataView, calendarView, chatMessageSummaryView, chatMessageView, chatSpaceView, eventDetailView, eventSummaryView, eventText, freeBusyView, messageView, reportView, summaryView } from './views.js';
 
 export interface ToolContext {
   principal: Principal;
@@ -356,7 +356,7 @@ export function registerTools(server: McpServer, ctx: ToolContext): void {
     {
       title: 'Get attachment',
       description:
-        'Fetch an attachment listed by get_message. Text formats are returned as extracted text; other formats as base64, up to 25 MiB unless the owner set a lower cap. ' +
+        'Fetch an attachment listed by get_message, up to 25 MiB unless the owner set a lower cap. Text formats are returned as extracted text. Binary formats return metadata and include base64 bytes only when allowed for this client. ' +
         'PDF and Office text extraction is not available. Attachments of withheld messages are refused. Read-only.' +
         UNTRUSTED_WARNING,
       inputSchema: {
@@ -387,14 +387,21 @@ export function registerTools(server: McpServer, ctx: ToolContext): void {
           if (bytes.length > limits.attachmentMaxBytes) {
             throw new ToolInputError(`Attachment exceeds the ${limits.attachmentMaxBytes} byte cap.`);
           }
-          const meta = { filename: sanitizeInline(attachment.filename), mime_type: sanitizeInline(attachment.mimeType), size: bytes.length };
+          const meta = attachmentMetadataView(attachment, bytes.length);
           const view = (extra: object) => ({
             text: wrapUntrusted({ someWithheld: false }, { ...meta, ...extra }),
             audit: [{ mailboxId: record.id, query: auditQuery, messageIds: [message.id] }],
           });
           const decoded = decodeAttachmentText(bytes, attachment.mimeType, attachment.filename);
-          // Undecodable binary cannot be scanned; it is only reachable because its message passed.
-          if (decoded === null) return view({ encoding: 'base64', content: Buffer.from(bytes).toString('base64') });
+          if (decoded === null) {
+            const client = store.getClientById(principal.clientId);
+            if (!client || client.revokedAt) throw new AccessError();
+            if (client.config.binaryAttachments === 'allow') return view({ encoding: 'base64', content: Buffer.from(bytes).toString('base64') });
+            return {
+              text: wrapUntrusted({ someWithheld: true }, { ...meta, note: 'Binary attachment withheld by this client’s policy.' }),
+              audit: [{ mailboxId: record.id, query: auditQuery, messageIds: [message.id], blockedCount: 1, outcome: 'binary_attachment_withheld' }],
+            };
+          }
           const text = decoded.html ? bodyToText(undefined, decoded.text) : bodyToText(decoded.text, undefined);
           const scanned = text.slice(0, MAX_SCAN_CHARS);
           const sensitive = filter.match({

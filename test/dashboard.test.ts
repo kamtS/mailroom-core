@@ -120,6 +120,34 @@ describe('private owner dashboard', () => {
     expect(state.clients.find((c) => c.id === plain.id)).toMatchObject({ agent: null, runtime: null, device: null });
     expect(raw).not.toContain(created.token); expect(raw).not.toContain('token_hash'); expect(raw).not.toContain('tokenHash');
   });
+  it('validates and audits owner changes to an assistant mail policy', async () => {
+    const clientId = store.getClient('owner')!.id;
+    const config = { sendsPerHour: 7, recipientDomains: ['Example.COM'], binaryAttachments: 'allow' };
+    expect((await call('client/config', { clientId, config })).status).toBe(401);
+    await login();
+    const defaults = { sendsPerHour: 60, recipientDomains: [], binaryAttachments: 'deny' };
+    expect(await (await call('state')).json()).toMatchObject({ clients: [{ id: clientId, config: defaults }] });
+    const refusals: Array<[Record<string, string>, number]> = [[{ 'x-mailroom-csrf': '' }, 403], [{ 'x-mailroom-csrf': 'wrong' }, 403], [{ origin: 'https://evil.example' }, 403], [{ cookie: '' }, 401]];
+    for (const [extra, status] of refusals) expect((await call('client/config', { clientId, config }, extra)).status).toBe(status);
+    const noOrigin = await fetch(base + '/owner/api/client/config', { method: 'POST', headers: { cookie, 'x-mailroom-csrf': csrf, 'content-type': 'application/json' }, body: JSON.stringify({ clientId, config }) });
+    expect(noOrigin.status).toBe(403);
+    expect(store.getClientById(clientId)!.config).toEqual(defaults);
+    for (const invalid of [{ sendsPerHour: 0 }, { recipientDomains: ['*.example.com'] }, { binaryAttachments: true }]) {
+      const response = await call('client/config', { clientId, config: { ...config, ...invalid } });
+      expect(response.status).toBe(400);
+      expect(await response.json()).toEqual({ error: 'invalid_client_config' });
+    }
+    expect((await call('client/config', { clientId, config })).status).toBe(200);
+    expect(await (await call('state')).json()).toMatchObject({ clients: [{ id: clientId, config: { ...config, recipientDomains: ['example.com'] } }] });
+    expect(store.tailAudit(1)[0]).toMatchObject({ tool: 'owner.client_config', outcome: 'ok' });
+    const revoked = createClient(store, 'revoked'); store.revokeClient(revoked.id);
+    for (const missing of [revoked.id, 'unknown']) {
+      const response = await call('client/config', { clientId: missing, config });
+      expect(response.status).toBe(400);
+      expect(await response.json()).toEqual({ error: 'client_not_found' });
+    }
+    expect(store.getClientById(revoked.id)!.config).toEqual(defaults);
+  });
   it('enforces origin, CSRF, host, JSON and byte limits while MCP still rejects browser origins', async () => {
     await login();
     expect((await call('client/create', { name: 'test' }, { origin: 'https://evil.example' })).status).toBe(403);

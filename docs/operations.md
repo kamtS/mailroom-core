@@ -30,6 +30,8 @@ For a restore, stop the service and preserve the current state before replacing 
 
 Run `pnpm check` before updating a source deployment. Keep the previous app version and a consistent backup. Verify health, sign-in and an existing client's bounded read after updating.
 
+The first start on a version with mail policies adds them to the database in one transaction. If it fails, the database stays as it was. Existing assistants keep binary attachment downloads and new ones start without them. See [mail policy](user-guide.md#set-an-assistants-mail-policy).
+
 Before rolling back to code that rejects broader provider scopes, stop writes, reconcile uncertain intents, remove affected grants and ceilings, then reconnect affected accounts with read-only consent. Restoring an old database to retry a write can duplicate a provider operation. Reconcile an uncertain write against the provider before issuing a new request. Rolling back code does not recall sent mail.
 
 Use the [owner CLI](reference.md#owner-cli) for custom filter rules, report privacy and audit history. Use [Troubleshooting](troubleshooting.md) for connection failures.

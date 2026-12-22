@@ -199,6 +199,7 @@ describe('sensitive filter', () => {
   });
 
   it('returns a full 25 MiB attachment intact, and refuses one byte more without fetching it', async () => {
+    h.store.updateClientConfig(h.owner.id, { ...h.store.getClientById(h.owner.id)!.config, binaryAttachments: 'allow' });
     const cap = 25 * 1024 * 1024;
     const bytes = Buffer.alloc(cap, 0xff);
     bytes[cap - 1] = 0xfe;
@@ -478,10 +479,21 @@ describe('attachments', () => {
     expect(result.data).toMatchObject({ encoding: 'text', content: 'attachment notes' });
   });
 
-  it('returns binary attachments as base64', async () => {
+  it('withholds binary bytes by default and returns only metadata and a note', async () => {
     h.gmail.state.messages.push({ id: 'bin', date: DATE, subject: 'Pic', text: 'x', attachments: [{ filename: 'a.bin', mimeType: 'application/octet-stream', content: Buffer.from([0xff, 0x00, 0x80, 0xc3, 0x28]) }] });
     const client = await h.connect(h.owner.token);
-    const result = await h.call(client, 'get_attachment', { mailbox: h.mailboxId, message_id: 'bin', attachment_id: '2' });
+    const args = { mailbox: h.mailboxId, message_id: 'bin', attachment_id: '2' };
+    const withheld = await h.call(client, 'get_attachment', args);
+    expect(withheld.isError).toBe(false);
+    expect(withheld.meta.someWithheld).toBe(true);
+    expect(withheld.data).toEqual({
+      filename: 'a.bin', mime_type: 'application/octet-stream', size: 5, note: expect.stringContaining('withheld'),
+    });
+    expect(h.store.tailAudit(1)[0]).toMatchObject({ tool: 'get_attachment', outcome: 'binary_attachment_withheld', blockedCount: 1 });
+
+    h.store.updateClientConfig(h.owner.id, { ...h.store.getClientById(h.owner.id)!.config, binaryAttachments: 'allow' });
+    const result = await h.call(client, 'get_attachment', args);
+    expect(result.meta.someWithheld).toBe(false);
     expect(result.data.encoding).toBe('base64');
     expect([...Buffer.from(result.data.content, 'base64')]).toEqual([0xff, 0x00, 0x80, 0xc3, 0x28]);
   });
